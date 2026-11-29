@@ -88,6 +88,10 @@ A lightweight live TV (IPTV) app for Android TV. Bring your own M3U playlists an
 
 Updating with `adb install -r` keeps your playlists and settings.
 
+## LiteTV for Mac
+
+The same app for macOS 12 and later (Intel and Apple silicon), with keyboard and trackpad controls. Download the DMG from **[hertn/litetv-mac](https://github.com/hertn/litetv-mac/releases/latest)** and drag LiteTV onto Applications. A backup file from the TV brings your playlists and favorites over.
+
 ## First start
 
 The full **[LiteTV manual](https://hertn.github.io/LiteTV/manual.html)** explains every feature: the remote, the guides, catch-up, reminders, favorites, pinning, managing playlists and every setting.
