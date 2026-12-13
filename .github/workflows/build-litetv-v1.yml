@@ -1,0 +1,80 @@
+
+name: Build LiteTV V1 - Media3 1.4.1
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install SDK
+        run: |
+          sdkmanager "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Update Media3 and enable Dev signing
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          p = Path("app/build.gradle.kts")
+          s = p.read_text()
+
+          for module in [
+              "media3-exoplayer",
+              "media3-exoplayer-hls",
+              "media3-ui"
+          ]:
+              old = f"androidx.media3:{module}:1.3.1"
+              new = f"androidx.media3:{module}:1.4.1"
+              assert old in s, f"Missing dependency: {old}"
+              s = s.replace(old, new)
+
+          old = 'initWith(getByName("release"))'
+          assert old in s, "Dev build configuration not found"
+          s = s.replace(
+              old,
+              old + '; signingConfig = signingConfigs.getByName("debug")'
+          )
+
+          p.write_text(s)
+          print(s)
+          PY
+
+      - name: Build LiteTV Dev
+        run: |
+          gradle :app:assembleDev --no-daemon --stacktrace
+
+      - name: Prepare APK
+        run: |
+          mkdir -p output
+          cp app/build/outputs/apk/dev/app-dev.apk \
+            output/LiteTV-v2.5.1-Build1-Media3-1.4.1.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: LiteTV-Build1-Media3-1.4.1
+          path: output/*.apk
