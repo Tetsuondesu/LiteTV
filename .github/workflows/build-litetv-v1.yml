@@ -66,6 +66,87 @@ jobs:
           print(s)
           PY
 
+        
+      - name: Fix Media3 1.4.1 LoadControl compatibility
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          p = Path("app/src/main/java/app/iptv/MainActivity.kt")
+          s = p.read_text()
+
+          s = s.replace(
+              "import androidx.media3.exoplayer.LoadControl\n",
+              "import androidx.media3.exoplayer.LoadControl\n"
+              "import androidx.media3.exoplayer.analytics.PlayerId\n"
+          )
+
+          new = """
+                  val lcAvd = object : LoadControl by lc {
+                      fun real(b: Long) =
+                          if (avdUs < 0) maxOf(0L, b + avdUs) else b
+
+                      override fun onPrepared(playerId: PlayerId) =
+                          lc.onPrepared(playerId)
+
+                      override fun onStopped(playerId: PlayerId) =
+                          lc.onStopped(playerId)
+
+                      override fun onReleased(playerId: PlayerId) =
+                          lc.onReleased(playerId)
+
+                      override fun getBackBufferDurationUs(playerId: PlayerId): Long =
+                          lc.getBackBufferDurationUs(playerId)
+
+                      override fun retainBackBufferFromKeyframe(playerId: PlayerId): Boolean =
+                          lc.retainBackBufferFromKeyframe(playerId)
+
+                      override fun onTracksSelected(
+                          playerId: PlayerId,
+                          timeline: Timeline,
+                          mediaPeriodId: MediaSource.MediaPeriodId,
+                          renderers: Array<out Renderer>,
+                          trackGroups: TrackGroupArray,
+                          trackSelections: Array<out ExoTrackSelection>
+                      ) = lc.onTracksSelected(
+                          playerId, timeline, mediaPeriodId,
+                          renderers, trackGroups, trackSelections
+                      )
+
+                      fun adjusted(p: LoadControl.Parameters): LoadControl.Parameters =
+                          LoadControl.Parameters(
+                              p.playerId,
+                              p.timeline,
+                              p.mediaPeriodId,
+                              p.playbackPositionUs,
+                              real(p.bufferedDurationUs),
+                              p.playbackSpeed,
+                              p.playWhenReady,
+                              p.rebuffering,
+                              p.targetLiveOffsetUs
+                          )
+
+                      override fun shouldContinueLoading(
+                          parameters: LoadControl.Parameters
+                      ): Boolean =
+                          lc.shouldContinueLoading(adjusted(parameters))
+
+                      override fun shouldStartPlayback(
+                          parameters: LoadControl.Parameters
+                      ): Boolean =
+                          lc.shouldStartPlayback(adjusted(parameters))
+                  }
+          """.strip("\n")
+
+          pattern = r"(?ms)^        val lcAvd = object : LoadControl by lc \{.*?^        \}"
+          s, n = re.subn(pattern, lambda m: new, s)
+
+          assert n == 1, f"LoadControl patch failed: {n}"
+          p.write_text(s)
+          print("Media3 1.4.1 LoadControl patch applied")
+          PY
+          
       - name: Build LiteTV Dev
         run: |
           gradle :app:assembleDev --no-daemon --stacktrace
