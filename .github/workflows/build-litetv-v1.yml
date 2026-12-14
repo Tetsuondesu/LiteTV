@@ -1,5 +1,5 @@
 
-name: Build LiteTV V1 - Media3 1.4.1
+name: Build LiteTV V2 - AAC Timestamp Fix
 
 on:
   workflow_dispatch:
@@ -145,6 +145,156 @@ jobs:
           p.write_text(s)
           print("Media3 1.4.1 LoadControl patch applied")
           PY
+      
+      - name: Patch Media3 AAC timestamp handling
+        run: |
+          BASE="https://raw.githubusercontent.com/androidx/media/1.4.1"
+          SRC="$BASE/libraries/extractor/src/main/java/androidx/media3/extractor"
+
+          mkdir -p media3-patch
+
+          curl -fsSL --retry 3 "$SRC/ts/AdtsReader.java" \
+            -o media3-patch/AdtsReader.java
+
+          curl -fsSL --retry 3 "$SRC/ts/DefaultTsPayloadReaderFactory.java" \
+            -o media3-patch/DefaultTsPayloadReaderFactory.java
+
+          curl -fsSL --retry 3 "$SRC/DefaultExtractorsFactory.java" \
+            -o media3-patch/DefaultExtractorsFactory.java
+
+          mkdir -p app/src/main/assets/licenses
+          curl -fsSL --retry 3 "$BASE/LICENSE" \
+            -o app/src/main/assets/licenses/media3-1.4.1.txt
+
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          src = Path("media3-patch")
+          dst = Path("app/src/main/java/androidx/media3/extractor")
+          (dst / "ts").mkdir(parents=True, exist_ok=True)
+
+          def replace_once(s, old, new):
+              count = s.count(old)
+              assert count == 1, f"Patch target count={count}: {old}"
+              return s.replace(old, new, 1)
+
+          names = {
+              "AdtsReader": "LiteTvAdtsReader",
+              "DefaultTsPayloadReaderFactory": "LiteTvTsPayloadReaderFactory",
+              "DefaultExtractorsFactory": "LiteTvExtractorsFactory",
+          }
+
+          def rename(s):
+              for old, new in names.items():
+                  s = re.sub(r"\b" + old + r"\b", new, s)
+              return s
+
+          notice = "// Modified for LiteTV Build 2 AAC timestamp recovery.\n"
+
+          # 1. AAC reader
+          s = (src / "AdtsReader.java").read_text()
+
+          s = replace_once(
+              s,
+              "private long timeUs;",
+              """private long timeUs;
+            private boolean missingPtsLogged;"""
+          )
+
+          s = replace_once(
+              s,
+              "this.roleFlags = roleFlags;",
+              """this.roleFlags = roleFlags;
+              Log.i("LiteTV-ADTS", "Build2 reader active");"""
+          )
+
+          # Keep the running AAC clock when a PES has no PTS.
+          s = replace_once(
+              s,
+              "timeUs = pesTimeUs;",
+              """if (pesTimeUs != C.TIME_UNSET) {
+                timeUs = pesTimeUs;
+                if (missingPtsLogged) {
+                  Log.i("LiteTV-ADTS", "Valid PTS recovered");
+                }
+                missingPtsLogged = false;
+              } else if (!missingPtsLogged) {
+                Log.w("LiteTV-ADTS",
+                    timeUs == C.TIME_UNSET
+                    ? "Missing PTS: dropping untimed data"
+                    : "Missing PTS: continuing AAC clock");
+                missingPtsLogged = true;
+              }"""
+          )
+
+          # Do not queue audio before a valid clock exists.
+          s = replace_once(
+              s,
+              "assertTracksCreated();",
+              """assertTracksCreated();
+              if (timeUs == C.TIME_UNSET) {
+                if (!missingPtsLogged) {
+                  Log.w("LiteTV-ADTS", "Waiting for valid PTS");
+                  missingPtsLogged = true;
+                }
+                data.skipBytes(data.bytesLeft());
+                return;
+              }"""
+          )
+
+          # Keep the original sample validation intact.
+          assert "checkState(timeUs != C.TIME_UNSET);" in s
+
+          (dst / "ts/LiteTvAdtsReader.java").write_text(
+              notice + rename(s)
+          )
+
+          # 2. Route TS AAC to the patched reader.
+          s = (src / "DefaultTsPayloadReaderFactory.java").read_text()
+          assert "new AdtsReader(" in s
+
+          (dst / "ts/LiteTvTsPayloadReaderFactory.java").write_text(
+              notice + rename(s)
+          )
+
+          # 3. Preserve the original extractor settings.
+          s = (src / "DefaultExtractorsFactory.java").read_text()
+          assert "new DefaultTsPayloadReaderFactory(" in s
+
+          (dst / "LiteTvExtractorsFactory.java").write_text(
+              notice + rename(s)
+          )
+
+          # 4. Enable the patched factory in LiteTV.
+          p = Path("app/src/main/java/app/iptv/MainActivity.kt")
+          s = p.read_text()
+
+          s = replace_once(
+              s,
+              "DefaultMediaSourceFactory(ds)",
+              "DefaultMediaSourceFactory(ds, "
+              "androidx.media3.extractor.LiteTvExtractorsFactory())"
+          )
+
+          p.write_text(s)
+
+          # 5. Required source annotations.
+          p = Path("app/build.gradle.kts")
+          s = p.read_text()
+
+          s = replace_once(
+              s,
+              "dependencies {",
+              """dependencies {
+              compileOnly("org.checkerframework:checker-qual:3.42.0")
+              compileOnly("com.google.errorprone:error_prone_annotations:2.26.1")"""
+          )
+
+          p.write_text(s)
+
+          print("Build2 AAC timestamp patch applied successfully")
+          PY
           
       - name: Build LiteTV Dev
         run: |
@@ -154,10 +304,10 @@ jobs:
         run: |
           mkdir -p output
           cp app/build/outputs/apk/dev/app-dev.apk \
-            output/LiteTV-v2.5.1-Build1-Media3-1.4.1.apk
+            output/LiteTV-v2.5.1-Build2-AAC-Fix.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: LiteTV-Build1-Media3-1.4.1
+          name: LiteTV-Build2-AAC-Fix
           path: output/*.apk
